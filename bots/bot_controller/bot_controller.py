@@ -2104,6 +2104,23 @@ class BotController:
                 self.cleanup()
                 return
 
+            # restart_bot_pod only works on Kubernetes. With any other launch method (celery, docker)
+            # the task fails and the bot is left in JOINING with no process until the heartbeat
+            # timeout marks it as a fatal error ~10 minutes later. Fail now, with the real reason.
+            if os.getenv("LAUNCH_BOT_METHOD") != "kubernetes":
+                logger.info("Received message that we were blocked by platform repeatedly, but bot pods can only be recreated on kubernetes, so failing")
+
+                new_bot_event = BotEventManager.create_event(
+                    bot=self.bot_in_db,
+                    event_type=BotEventTypes.FATAL_ERROR,
+                    event_sub_type=BotEventSubTypes.FATAL_ERROR_UI_ELEMENT_NOT_FOUND,
+                    event_metadata={
+                        "blocked_by_platform_repeatedly": True,
+                    },
+                )
+                self.cleanup()
+                return
+
             logger.info("Received message that we were blocked by platform repeatedly, so recreating pod")
             # Run task to restart the bot pod with 1 minute delay
             restart_bot_pod.apply_async(args=[self.bot_in_db.id], countdown=60)
